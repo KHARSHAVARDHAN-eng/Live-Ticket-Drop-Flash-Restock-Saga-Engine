@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kharshavardhan.ticketdrop.api.ApiErrorCode;
 import com.kharshavardhan.ticketdrop.api.ApiErrorResponse;
 import com.kharshavardhan.ticketdrop.config.SecurityProperties;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,11 +33,21 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private final List<byte[]> validKeyDigests;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final TicketDropMetrics metrics;
 
     public ApiKeyAuthFilter(
             SecurityProperties securityProperties,
             ObjectMapper objectMapper,
             Clock clock
+    ) {
+        this(securityProperties, objectMapper, clock, new TicketDropMetrics(new SimpleMeterRegistry()));
+    }
+
+    public ApiKeyAuthFilter(
+            SecurityProperties securityProperties,
+            ObjectMapper objectMapper,
+            Clock clock,
+            TicketDropMetrics metrics
     ) {
         this.securityProperties = securityProperties;
         this.validKeyDigests = securityProperties.parsedApiKeys().stream()
@@ -43,6 +55,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
                 .toList();
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     @Override
@@ -64,6 +77,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         }
 
         if (candidateDigest == null || !matchesAnyConstantTime(candidateDigest)) {
+            metrics.recordAuthRejected();
             writeUnauthorized(request, response);
             return;
         }

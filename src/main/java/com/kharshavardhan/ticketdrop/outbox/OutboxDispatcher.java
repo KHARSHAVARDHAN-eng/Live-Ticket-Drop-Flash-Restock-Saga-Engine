@@ -2,12 +2,15 @@ package com.kharshavardhan.ticketdrop.outbox;
 
 import com.kharshavardhan.ticketdrop.config.OutboxProperties;
 import com.kharshavardhan.ticketdrop.lifecycle.GracefulShutdownManager;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
 import com.kharshavardhan.ticketdrop.outbox.RedisOutboxDispatcherLease.LeaseAcquisition;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,6 +33,7 @@ public class OutboxDispatcher {
     private final OutboxProperties outboxProperties;
     private final GracefulShutdownManager shutdownManager;
     private final TransactionTemplate transactionTemplate;
+    private final TicketDropMetrics metrics;
     private final String instanceId;
 
     public OutboxDispatcher(
@@ -40,12 +44,34 @@ public class OutboxDispatcher {
             GracefulShutdownManager shutdownManager,
             TransactionTemplate transactionTemplate
     ) {
+        this(
+                outboxRepository,
+                streamPublisher,
+                dispatcherLease,
+                outboxProperties,
+                shutdownManager,
+                transactionTemplate,
+                new TicketDropMetrics(new SimpleMeterRegistry())
+        );
+    }
+
+    @Autowired
+    public OutboxDispatcher(
+            OutboxRepository outboxRepository,
+            OutboxStreamPublisher streamPublisher,
+            RedisOutboxDispatcherLease dispatcherLease,
+            OutboxProperties outboxProperties,
+            GracefulShutdownManager shutdownManager,
+            TransactionTemplate transactionTemplate,
+            TicketDropMetrics metrics
+    ) {
         this.outboxRepository = outboxRepository;
         this.streamPublisher = streamPublisher;
         this.dispatcherLease = dispatcherLease;
         this.outboxProperties = outboxProperties;
         this.shutdownManager = shutdownManager;
         this.transactionTemplate = transactionTemplate;
+        this.metrics = metrics;
         this.instanceId = "outbox-dispatcher-" + UUID.randomUUID();
     }
 
@@ -87,9 +113,18 @@ public class OutboxDispatcher {
                     continue;
                 }
                 switch (status) {
-                    case PUBLISHED -> published++;
-                    case RETRIED -> retried++;
-                    case DEAD_LETTERED -> deadLettered++;
+                    case PUBLISHED -> {
+                        published++;
+                        metrics.recordOutboxDispatch("published");
+                    }
+                    case RETRIED -> {
+                        retried++;
+                        metrics.recordOutboxDispatch("retried");
+                    }
+                    case DEAD_LETTERED -> {
+                        deadLettered++;
+                        metrics.recordOutboxDispatch("dead_letter");
+                    }
                     case SKIPPED -> {
                         // already handled or locked by another worker
                     }

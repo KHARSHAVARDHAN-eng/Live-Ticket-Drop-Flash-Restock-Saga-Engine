@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kharshavardhan.ticketdrop.api.ApiErrorCode;
 import com.kharshavardhan.ticketdrop.api.ApiErrorResponse;
 import com.kharshavardhan.ticketdrop.config.RateLimitProperties;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,6 +24,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final RateLimitProperties rateLimitProperties;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final TicketDropMetrics metrics;
 
     public RateLimitFilter(
             RateLimiterService rateLimiterService,
@@ -29,10 +32,27 @@ public class RateLimitFilter extends OncePerRequestFilter {
             ObjectMapper objectMapper,
             Clock clock
     ) {
+        this(
+                rateLimiterService,
+                rateLimitProperties,
+                objectMapper,
+                clock,
+                new TicketDropMetrics(new SimpleMeterRegistry())
+        );
+    }
+
+    public RateLimitFilter(
+            RateLimiterService rateLimiterService,
+            RateLimitProperties rateLimitProperties,
+            ObjectMapper objectMapper,
+            Clock clock,
+            TicketDropMetrics metrics
+    ) {
         this.rateLimiterService = rateLimiterService;
         this.rateLimitProperties = rateLimitProperties;
         this.objectMapper = objectMapper;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     @Override
@@ -100,6 +120,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             RateLimitDecision decision
     ) throws IOException {
+        metrics.recordRateLimitRejected(decision.scope());
         applyRateLimitHeaders(response, decision);
         response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(decision.retryAfterSeconds()));
         ApiErrorResponse error = new ApiErrorResponse(

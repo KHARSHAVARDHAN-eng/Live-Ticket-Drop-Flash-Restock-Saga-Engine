@@ -8,8 +8,10 @@ import com.kharshavardhan.ticketdrop.hold.HoldRepository.SeatRow;
 import com.kharshavardhan.ticketdrop.hold.HoldRepository.TierStockUpdate;
 import com.kharshavardhan.ticketdrop.hold.HoldStatus;
 import com.kharshavardhan.ticketdrop.lifecycle.GracefulShutdownManager;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
 import com.kharshavardhan.ticketdrop.outbox.OutboxRepository;
 import com.kharshavardhan.ticketdrop.sweeper.RedisSweeperLease.LeaseAcquisition;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +19,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,6 +37,7 @@ public class HoldExpirySweeper {
     private final SweeperProperties sweeperProperties;
     private final GracefulShutdownManager shutdownManager;
     private final TransactionTemplate transactionTemplate;
+    private final TicketDropMetrics metrics;
     private final String instanceId;
 
     public HoldExpirySweeper(
@@ -45,6 +49,29 @@ public class HoldExpirySweeper {
             GracefulShutdownManager shutdownManager,
             TransactionTemplate transactionTemplate
     ) {
+        this(
+                holdRepository,
+                outboxRepository,
+                redisGuard,
+                sweeperLease,
+                sweeperProperties,
+                shutdownManager,
+                transactionTemplate,
+                new TicketDropMetrics(new SimpleMeterRegistry())
+        );
+    }
+
+    @Autowired
+    public HoldExpirySweeper(
+            HoldRepository holdRepository,
+            OutboxRepository outboxRepository,
+            HoldRedisGuard redisGuard,
+            RedisSweeperLease sweeperLease,
+            SweeperProperties sweeperProperties,
+            GracefulShutdownManager shutdownManager,
+            TransactionTemplate transactionTemplate,
+            TicketDropMetrics metrics
+    ) {
         this.holdRepository = holdRepository;
         this.outboxRepository = outboxRepository;
         this.redisGuard = redisGuard;
@@ -52,6 +79,7 @@ public class HoldExpirySweeper {
         this.sweeperProperties = sweeperProperties;
         this.shutdownManager = shutdownManager;
         this.transactionTemplate = transactionTemplate;
+        this.metrics = metrics;
         this.instanceId = "sweeper-" + UUID.randomUUID();
     }
 
@@ -97,6 +125,7 @@ public class HoldExpirySweeper {
                             postCommit.holdToken(),
                             postCommit.releasedSeatIds()
                     );
+                    metrics.recordHoldReleased("sweeper");
                     expired++;
                 }
             }

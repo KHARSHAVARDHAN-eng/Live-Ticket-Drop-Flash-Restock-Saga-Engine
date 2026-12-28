@@ -14,6 +14,7 @@ import com.kharshavardhan.ticketdrop.hold.HoldRepository.TierStockUpdate;
 import com.kharshavardhan.ticketdrop.idempotency.CanonicalRequestHasher;
 import com.kharshavardhan.ticketdrop.idempotency.IdempotencyRecord;
 import com.kharshavardhan.ticketdrop.idempotency.IdempotencyRepository;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
 import com.kharshavardhan.ticketdrop.outbox.OutboxRepository;
 import java.time.Instant;
 import java.util.Comparator;
@@ -44,6 +45,7 @@ public class HoldService {
     private final HoldProperties holdProperties;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final TicketDropMetrics metrics;
 
     public HoldService(
             HoldRepository holdRepository,
@@ -53,7 +55,8 @@ public class HoldService {
             HoldRedisGuard redisGuard,
             HoldProperties holdProperties,
             TransactionTemplate transactionTemplate,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            TicketDropMetrics metrics
     ) {
         this.holdRepository = holdRepository;
         this.idempotencyRepository = idempotencyRepository;
@@ -63,6 +66,7 @@ public class HoldService {
         this.holdProperties = holdProperties;
         this.transactionTemplate = transactionTemplate;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     public HoldOperationResult acquireHold(UUID tenantId, String rawIdempotencyKey, CreateHoldRequest request) {
@@ -88,7 +92,10 @@ public class HoldService {
                 requestHash
         );
         if (preCheckReplay.isPresent()) {
-            return preCheckReplay.get();
+            HoldOperationResult replay = preCheckReplay.get();
+            String mode = replay.body().seats().isEmpty() ? "GENERAL_ADMISSION" : "ASSIGNED";
+            metrics.recordHoldAcquired(mode, true);
+            return replay;
         }
 
         // 2. Redis fast-path guard (backed by PostgreSQL as authoritative source of truth)
@@ -98,12 +105,14 @@ public class HoldService {
                 sortedSeatIds
         );
         if (fastPath == FastPathDecision.SOLD_OUT) {
+            metrics.recordHoldRejected("REDIS_FAST_PATH_SOLD_OUT");
             throw ApiException.conflict(
                     ApiErrorCode.INSUFFICIENT_INVENTORY,
                     "Insufficient available inventory for requested tier"
             );
         }
         if (fastPath == FastPathDecision.SEAT_HELD) {
+            metrics.recordHoldRejected("REDIS_FAST_PATH_SEAT_HELD");
             throw ApiException.conflict(
                     ApiErrorCode.INSUFFICIENT_INVENTORY,
                     "One or more requested seats are currently held"
@@ -127,7 +136,14 @@ public class HoldService {
             ));
         } catch (InsufficientInventoryWithTierSnapshot ex) {
             redisGuard.syncTierState(request.tierId(), ex.tierVersion(), ex.availableQuantity());
+            metrics.recordHoldRejected(ex.apiException().getCode().name());
             throw ex.apiException();
+        } catch (ApiException ex) {
+            if (fastPathDecremented) {
+                redisGuard.invalidateTierState(request.tierId());
+            }
+            metrics.recordHoldRejected(ex.getCode().name());
+            throw ex;
         } catch (RuntimeException ex) {
             if (fastPathDecremented) {
                 redisGuard.invalidateTierState(request.tierId());
@@ -140,10 +156,12 @@ public class HoldService {
         }
 
         // 4. Post-commit Redis synchronization
+        String mode = txOutcome.result().body().seats().isEmpty() ? "GENERAL_ADMISSION" : "ASSIGNED";
         if (txOutcome.result().replayed()) {
             if (fastPathDecremented) {
                 redisGuard.invalidateTierState(request.tierId());
             }
+            metrics.recordHoldAcquired(mode, true);
             return txOutcome.result();
         }
 
@@ -155,6 +173,7 @@ public class HoldService {
             );
         }
         redisGuard.cacheActiveHold(txOutcome.result().body());
+        metrics.recordHoldAcquired(mode, false);
         return txOutcome.result();
     }
 
@@ -229,6 +248,7 @@ public class HoldService {
                     txOutcome.tierStock().availableQuantity()
             );
             redisGuard.evictHoldAndSeats(tenantId, holdToken, txOutcome.releasedSeatIds());
+            metrics.recordHoldReleased("manual");
         }
         return txOutcome.result();
     }

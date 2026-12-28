@@ -16,6 +16,8 @@ import com.kharshavardhan.ticketdrop.hold.SeatSummary;
 import com.kharshavardhan.ticketdrop.idempotency.CanonicalRequestHasher;
 import com.kharshavardhan.ticketdrop.idempotency.IdempotencyRecord;
 import com.kharshavardhan.ticketdrop.idempotency.IdempotencyRepository;
+import com.kharshavardhan.ticketdrop.observability.SensitiveDataRedactor;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
 import com.kharshavardhan.ticketdrop.outbox.OutboxRepository;
 import com.kharshavardhan.ticketdrop.saga.SagaRepository.SagaInstanceRow;
 import com.kharshavardhan.ticketdrop.saga.SagaRepository.SagaStepRow;
@@ -47,6 +49,7 @@ public class CheckoutSagaService {
     private final SagaProperties sagaProperties;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final TicketDropMetrics metrics;
 
     public CheckoutSagaService(
             HoldRepository holdRepository,
@@ -58,7 +61,8 @@ public class CheckoutSagaService {
             HoldProperties holdProperties,
             SagaProperties sagaProperties,
             TransactionTemplate transactionTemplate,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            TicketDropMetrics metrics
     ) {
         this.holdRepository = holdRepository;
         this.sagaRepository = sagaRepository;
@@ -70,6 +74,7 @@ public class CheckoutSagaService {
         this.sagaProperties = sagaProperties;
         this.transactionTemplate = transactionTemplate;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     public SagaOperationResult<SagaResponse> initiateCheckout(
@@ -94,6 +99,7 @@ public class CheckoutSagaService {
                 SagaResponse.class
         );
         if (preCheckReplay.isPresent()) {
+            metrics.recordCheckoutInitiated(true);
             return preCheckReplay.get();
         }
 
@@ -112,6 +118,7 @@ public class CheckoutSagaService {
         if (!txOutcome.result().replayed() && txOutcome.holdTokenToEvict() != null) {
             redisGuard.evictHoldCacheOnly(tenantId, txOutcome.holdTokenToEvict());
         }
+        metrics.recordCheckoutInitiated(txOutcome.result().replayed());
         return txOutcome.result();
     }
 
@@ -152,7 +159,13 @@ public class CheckoutSagaService {
                 PaymentWebhookResponse.class
         );
         if (preCheckReplay.isPresent()) {
-            return preCheckReplay.get();
+            SagaOperationResult<PaymentWebhookResponse> replay = preCheckReplay.get();
+            metrics.recordPaymentWebhook(
+                    request.eventType().name(),
+                    replay.body().outcome().name(),
+                    true
+            );
+            return replay;
         }
 
         WebhookTxOutcome txOutcome = transactionTemplate.execute(status -> executeWebhookInTransaction(
@@ -174,6 +187,11 @@ public class CheckoutSagaService {
         if (!txOutcome.result().replayed() && txOutcome.postCommitSync() != null) {
             applyPostCommitRedisSync(txOutcome.postCommitSync());
         }
+        metrics.recordPaymentWebhook(
+                request.eventType().name(),
+                txOutcome.result().body().outcome().name(),
+                txOutcome.result().replayed()
+        );
         return txOutcome.result();
     }
 
@@ -405,6 +423,7 @@ public class CheckoutSagaService {
         UUID sagaId = UUID.randomUUID();
         String paymentIntentId = "pi_" + sagaId.toString().replace("-", "");
 
+        String maskedPaymentMethod = SensitiveDataRedactor.maskToken(paymentMethodToken);
         Map<String, Object> sagaPayload = new LinkedHashMap<>();
         sagaPayload.put("holdToken", pendingReservation.holdToken().toString());
         sagaPayload.put("dropId", pendingReservation.dropId().toString());
@@ -413,7 +432,7 @@ public class CheckoutSagaService {
         sagaPayload.put("quantity", pendingReservation.quantity());
         sagaPayload.put("totalPriceCents", pendingReservation.totalPriceCents());
         sagaPayload.put("currency", pendingReservation.currency());
-        sagaPayload.put("paymentMethodToken", paymentMethodToken);
+        sagaPayload.put("paymentMethodMasked", maskedPaymentMethod);
         sagaPayload.put("seatIds", seatIds.stream().map(UUID::toString).toList());
 
         SagaInstanceRow saga = sagaRepository.insertSagaInstance(
@@ -435,7 +454,7 @@ public class CheckoutSagaService {
                 "paymentIntentId", paymentIntentId,
                 "amountCents", pendingReservation.totalPriceCents(),
                 "currency", pendingReservation.currency(),
-                "paymentMethodToken", paymentMethodToken
+                "paymentMethodMasked", maskedPaymentMethod
         );
         Map<String, Object> awaitStepPayload = Map.of(
                 "paymentIntentId", paymentIntentId,

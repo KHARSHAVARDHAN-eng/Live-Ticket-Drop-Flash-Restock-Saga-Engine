@@ -23,7 +23,7 @@ IMAGE_TAG ?= local
 export SERVER_PORT POSTGRES_HOST POSTGRES_PORT POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
 export DB_URL DB_USER DB_PASSWORD REDIS_HOST REDIS_PORT
 
-.PHONY: help up down restart ps logs migrate seed db-reset check test test-integration verify build docker-build run healthz clean
+.PHONY: help up down restart ps logs migrate seed db-reset check test test-integration verify benchmark build docker-build run healthz clean
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -65,6 +65,9 @@ test-integration: ## Run integration tests (requires Postgres on 5435 and Redis 
 
 verify: ## Run full static checks, unit tests, and integration tests
 	./mvnw -B verify
+
+benchmark: ## Run reproducible local concurrency and throughput benchmarks
+	./mvnw -B test-compile failsafe:integration-test failsafe:verify -Pbenchmark
 
 build: ## Build executable Spring Boot JAR (skipping tests)
 	./mvnw -B clean package -DskipTests

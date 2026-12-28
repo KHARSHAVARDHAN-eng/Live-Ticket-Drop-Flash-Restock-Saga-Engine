@@ -5,15 +5,18 @@ import com.kharshavardhan.ticketdrop.hold.HoldRepository;
 import com.kharshavardhan.ticketdrop.hold.HoldRepository.ReservationRow;
 import com.kharshavardhan.ticketdrop.hold.HoldStatus;
 import com.kharshavardhan.ticketdrop.lifecycle.GracefulShutdownManager;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
 import com.kharshavardhan.ticketdrop.saga.CheckoutSagaService.CompensationOutcome;
 import com.kharshavardhan.ticketdrop.saga.CheckoutSagaService.PostCommitRedisSync;
 import com.kharshavardhan.ticketdrop.saga.RedisSagaRecoveryLease.LeaseAcquisition;
 import com.kharshavardhan.ticketdrop.saga.SagaRepository.SagaInstanceRow;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,6 +33,7 @@ public class SagaRecoverySweeper {
     private final SagaProperties sagaProperties;
     private final GracefulShutdownManager shutdownManager;
     private final TransactionTemplate transactionTemplate;
+    private final TicketDropMetrics metrics;
     private final String instanceId;
 
     public SagaRecoverySweeper(
@@ -41,6 +45,29 @@ public class SagaRecoverySweeper {
             GracefulShutdownManager shutdownManager,
             TransactionTemplate transactionTemplate
     ) {
+        this(
+                sagaRepository,
+                holdRepository,
+                checkoutSagaService,
+                recoveryLease,
+                sagaProperties,
+                shutdownManager,
+                transactionTemplate,
+                new TicketDropMetrics(new SimpleMeterRegistry())
+        );
+    }
+
+    @Autowired
+    public SagaRecoverySweeper(
+            SagaRepository sagaRepository,
+            HoldRepository holdRepository,
+            CheckoutSagaService checkoutSagaService,
+            RedisSagaRecoveryLease recoveryLease,
+            SagaProperties sagaProperties,
+            GracefulShutdownManager shutdownManager,
+            TransactionTemplate transactionTemplate,
+            TicketDropMetrics metrics
+    ) {
         this.sagaRepository = sagaRepository;
         this.holdRepository = holdRepository;
         this.checkoutSagaService = checkoutSagaService;
@@ -48,6 +75,7 @@ public class SagaRecoverySweeper {
         this.sagaProperties = sagaProperties;
         this.shutdownManager = shutdownManager;
         this.transactionTemplate = transactionTemplate;
+        this.metrics = metrics;
         this.instanceId = "saga-recovery-" + UUID.randomUUID();
     }
 
@@ -125,6 +153,7 @@ public class SagaRecoverySweeper {
                 "saga-recovery-sweeper",
                 true
         );
+        metrics.recordSagaRecovery(releaseReason);
         return outcome.postCommitSync();
     }
 }

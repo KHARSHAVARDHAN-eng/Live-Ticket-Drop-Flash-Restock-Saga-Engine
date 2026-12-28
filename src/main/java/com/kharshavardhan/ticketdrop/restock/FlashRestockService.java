@@ -13,6 +13,7 @@ import com.kharshavardhan.ticketdrop.hold.SeatSummary;
 import com.kharshavardhan.ticketdrop.idempotency.CanonicalRequestHasher;
 import com.kharshavardhan.ticketdrop.idempotency.IdempotencyRecord;
 import com.kharshavardhan.ticketdrop.idempotency.IdempotencyRepository;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
 import com.kharshavardhan.ticketdrop.outbox.OutboxRepository;
 import com.kharshavardhan.ticketdrop.saga.SagaOperationResult;
 import java.time.Instant;
@@ -45,6 +46,7 @@ public class FlashRestockService {
     private final HoldProperties holdProperties;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final TicketDropMetrics metrics;
 
     public FlashRestockService(
             HoldRepository holdRepository,
@@ -55,7 +57,8 @@ public class FlashRestockService {
             HoldRedisGuard redisGuard,
             HoldProperties holdProperties,
             TransactionTemplate transactionTemplate,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            TicketDropMetrics metrics
     ) {
         this.holdRepository = holdRepository;
         this.restockRepository = restockRepository;
@@ -66,6 +69,7 @@ public class FlashRestockService {
         this.holdProperties = holdProperties;
         this.transactionTemplate = transactionTemplate;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     public SagaOperationResult<FlashRestockResponse> ingestFlashRestock(
@@ -95,7 +99,10 @@ public class FlashRestockService {
                 requestHash
         );
         if (preCheckReplay.isPresent()) {
-            return preCheckReplay.get();
+            SagaOperationResult<FlashRestockResponse> replay = preCheckReplay.get();
+            String mode = replay.body().addedSeats().isEmpty() ? "GENERAL_ADMISSION" : "ASSIGNED";
+            metrics.recordRestockApplied(mode, 0, true);
+            return replay;
         }
 
         RestockTxOutcome txOutcome = transactionTemplate.execute(status -> executeRestockInTransaction(
@@ -113,6 +120,7 @@ public class FlashRestockService {
             throw new IllegalStateException("Flash restock transaction returned null outcome");
         }
 
+        String mode = txOutcome.result().body().addedSeats().isEmpty() ? "GENERAL_ADMISSION" : "ASSIGNED";
         if (!txOutcome.result().replayed() && txOutcome.syncVersion() != null) {
             redisGuard.syncTierState(
                     request.tierId(),
@@ -120,6 +128,11 @@ public class FlashRestockService {
                     txOutcome.syncAvailable()
             );
         }
+        metrics.recordRestockApplied(
+                mode,
+                txOutcome.result().body().addedQuantity(),
+                txOutcome.result().replayed()
+        );
         return txOutcome.result();
     }
 

@@ -2,6 +2,8 @@ package com.kharshavardhan.ticketdrop.outbox;
 
 import com.kharshavardhan.ticketdrop.config.OutboxProperties;
 import com.kharshavardhan.ticketdrop.lifecycle.GracefulShutdownManager;
+import com.kharshavardhan.ticketdrop.observability.TicketDropMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -11,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.ReadOffset;
@@ -41,6 +44,7 @@ public class OutboxStreamConsumer {
     private final OutboxProperties outboxProperties;
     private final GracefulShutdownManager shutdownManager;
     private final TransactionTemplate transactionTemplate;
+    private final TicketDropMetrics metrics;
     private final String consumerName;
 
     public OutboxStreamConsumer(
@@ -52,6 +56,29 @@ public class OutboxStreamConsumer {
             GracefulShutdownManager shutdownManager,
             TransactionTemplate transactionTemplate
     ) {
+        this(
+                redisTemplate,
+                consumedEventRepository,
+                eventHandler,
+                streamPublisher,
+                outboxProperties,
+                shutdownManager,
+                transactionTemplate,
+                new TicketDropMetrics(new SimpleMeterRegistry())
+        );
+    }
+
+    @Autowired
+    public OutboxStreamConsumer(
+            StringRedisTemplate redisTemplate,
+            ConsumedEventRepository consumedEventRepository,
+            StreamEventHandler eventHandler,
+            OutboxStreamPublisher streamPublisher,
+            OutboxProperties outboxProperties,
+            GracefulShutdownManager shutdownManager,
+            TransactionTemplate transactionTemplate,
+            TicketDropMetrics metrics
+    ) {
         this.redisTemplate = redisTemplate;
         this.consumedEventRepository = consumedEventRepository;
         this.eventHandler = eventHandler;
@@ -59,6 +86,7 @@ public class OutboxStreamConsumer {
         this.outboxProperties = outboxProperties;
         this.shutdownManager = shutdownManager;
         this.transactionTemplate = transactionTemplate;
+        this.metrics = metrics;
         this.consumerName = "consumer-" + UUID.randomUUID();
     }
 
@@ -121,10 +149,22 @@ public class OutboxStreamConsumer {
             }
             RecordOutcome outcome = processSingleRecord(record);
             switch (outcome) {
-                case PROCESSED -> processed++;
-                case DEDUPLICATED -> deduplicated++;
-                case RETRIED -> retried++;
-                case DEAD_LETTERED -> deadLettered++;
+                case PROCESSED -> {
+                    processed++;
+                    metrics.recordStreamConsume("processed");
+                }
+                case DEDUPLICATED -> {
+                    deduplicated++;
+                    metrics.recordStreamConsume("deduplicated");
+                }
+                case RETRIED -> {
+                    retried++;
+                    metrics.recordStreamConsume("retried");
+                }
+                case DEAD_LETTERED -> {
+                    deadLettered++;
+                    metrics.recordStreamConsume("dead_letter");
+                }
                 default -> throw new IllegalStateException("Unexpected consume outcome: " + outcome);
             }
         }

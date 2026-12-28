@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="ticket-drop-saga-engine"/>
+    <springProperty scope="context" name="ROOT_LEVEL" source="logging.level.root" defaultValue="INFO"/>
+    <springProperty scope="context" name="APP_LEVEL" source="logging.level.com.kharshavardhan.ticketdrop" defaultValue="INFO"/>
+
+    <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
+            <layout class="com.kharshavardhan.ticketdrop.observability.StructuredJsonLogLayout">
+                <serviceName>${APP_NAME}</serviceName>
+            </layout>
+        </encoder>
+    </appender>
+
+    <logger name="com.kharshavardhan.ticketdrop" level="${APP_LEVEL}"/>
+
+    <root level="${ROOT_LEVEL}">
+        <appender-ref ref="JSON_CONSOLE"/>
+    </root>
+</configuration>
