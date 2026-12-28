@@ -48,6 +48,16 @@ management:
 ticketdrop:
   health:
     db-timeout-seconds: ${HEALTH_DB_TIMEOUT_SECONDS:2}
+  hold:
+    idempotency-ttl-hours: ${HOLD_IDEMPOTENCY_TTL_HOURS:24}
+    redis-inventory-cache-ttl-seconds: ${HOLD_REDIS_INVENTORY_TTL_SECONDS:5}
+    redis-fast-path-enabled: ${HOLD_REDIS_FAST_PATH_ENABLED:true}
+  sweeper:
+    enabled: ${SWEEPER_ENABLED:true}
+    fixed-delay-ms: ${SWEEPER_FIXED_DELAY_MS:1000}
+    batch-size: ${SWEEPER_BATCH_SIZE:50}
+    lease-ttl-ms: ${SWEEPER_LEASE_TTL_MS:10000}
+    lease-key: ${SWEEPER_LEASE_KEY:ticketdrop:sweeper:lease}
 
 logging:
   level:
