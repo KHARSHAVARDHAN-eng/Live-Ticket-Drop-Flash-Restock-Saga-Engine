@@ -186,14 +186,39 @@ public class CheckoutSagaService {
                         ApiErrorCode.SAGA_NOT_FOUND,
                         "Saga not found for id " + sagaId
                 ));
+        List<SagaStepResponse> steps = sagaRepository.findStepsOrdered(tenantId, sagaId).stream()
+                .map(SagaStepRow::toResponse)
+                .toList();
+        if (saga.reservationId() == null) {
+            return new SagaResponse(
+                    saga.id(),
+                    saga.tenantId(),
+                    saga.sagaType(),
+                    saga.correlationId(),
+                    saga.paymentIntentId(),
+                    null,
+                    null,
+                    saga.status(),
+                    saga.currentStep(),
+                    null,
+                    0,
+                    0L,
+                    null,
+                    saga.paymentDeadlineAt(),
+                    saga.lastError(),
+                    saga.retryCount(),
+                    List.of(),
+                    steps,
+                    saga.startedAt(),
+                    saga.completedAt(),
+                    saga.updatedAt()
+            );
+        }
         ReservationRow reservation = holdRepository.findReservationById(tenantId, saga.reservationId())
                 .orElseThrow(() -> new IllegalStateException(
                         "Reservation missing for saga " + sagaId
                 ));
         List<SeatSummary> seats = loadAttachedSeats(tenantId, reservation);
-        List<SagaStepResponse> steps = sagaRepository.findStepsOrdered(tenantId, sagaId).stream()
-                .map(SagaStepRow::toResponse)
-                .toList();
         return toSagaResponse(saga, reservation, seats, steps);
     }
 

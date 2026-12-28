@@ -65,6 +65,30 @@ ticketdrop:
     recovery-batch-size: ${SAGA_RECOVERY_BATCH_SIZE:50}
     recovery-lease-ttl-ms: ${SAGA_RECOVERY_LEASE_TTL_MS:10000}
     recovery-lease-key: ${SAGA_RECOVERY_LEASE_KEY:ticketdrop:saga-recovery:lease}
+  outbox:
+    dispatcher-enabled: ${OUTBOX_DISPATCHER_ENABLED:true}
+    dispatch-fixed-delay-ms: ${OUTBOX_DISPATCH_FIXED_DELAY_MS:500}
+    dispatch-batch-size: ${OUTBOX_DISPATCH_BATCH_SIZE:50}
+    dispatch-lease-ttl-ms: ${OUTBOX_DISPATCH_LEASE_TTL_MS:10000}
+    dispatch-lease-key: ${OUTBOX_DISPATCH_LEASE_KEY:ticketdrop:outbox-dispatcher:lease}
+    base-backoff-ms: ${OUTBOX_BASE_BACKOFF_MS:500}
+    max-backoff-ms: ${OUTBOX_MAX_BACKOFF_MS:60000}
+    stream-key: ${OUTBOX_STREAM_KEY:ticketdrop:events}
+    dlq-stream-key: ${OUTBOX_DLQ_STREAM_KEY:ticketdrop:events:dlq}
+    stream-max-len: ${OUTBOX_STREAM_MAX_LEN:10000}
+    consumer-enabled: ${OUTBOX_CONSUMER_ENABLED:true}
+    consumer-fixed-delay-ms: ${OUTBOX_CONSUMER_FIXED_DELAY_MS:500}
+    consumer-batch-size: ${OUTBOX_CONSUMER_BATCH_SIZE:50}
+    consumer-group: ${OUTBOX_CONSUMER_GROUP:ticketdrop-event-consumers}
+    consumer-max-retries: ${OUTBOX_CONSUMER_MAX_RETRIES:3}
+  security:
+    api-keys: ${API_KEYS:${API_KEY:}}
+    api-key-header: ${API_KEY_HEADER:X-API-Key}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    window-seconds: ${RATE_LIMIT_WINDOW_SECONDS:60}
+    max-requests-per-ip: ${RATE_LIMIT_MAX_REQUESTS_PER_IP:1000}
+    max-requests-per-key: ${RATE_LIMIT_MAX_REQUESTS_PER_KEY:2000}
 
 logging:
   level:

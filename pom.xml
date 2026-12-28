@@ -150,6 +150,8 @@
                     <systemPropertyVariables>
                         <ticketdrop.sweeper.enabled>false</ticketdrop.sweeper.enabled>
                         <ticketdrop.saga.recovery-enabled>false</ticketdrop.saga.recovery-enabled>
+                        <ticketdrop.outbox.dispatcher-enabled>false</ticketdrop.outbox.dispatcher-enabled>
+                        <ticketdrop.outbox.consumer-enabled>false</ticketdrop.outbox.consumer-enabled>
                     </systemPropertyVariables>
                 </configuration>
                 <executions>
