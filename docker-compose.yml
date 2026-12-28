@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ticketdrop-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ticketdrop}
+      POSTGRES_USER: ${POSTGRES_USER:-ticketdrop}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ticketdrop_dev_password}
+    ports:
+      - "${POSTGRES_PORT:-5435}:5432"
+    volumes:
+      - ticketdrop_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ticketdrop} -d ${POSTGRES_DB:-ticketdrop}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    container_name: ticketdrop-redis
+    restart: unless-stopped
+    command:
+      - "redis-server"
+      - "--appendonly"
+      - "yes"
+      - "--maxmemory"
+      - "256mb"
+      - "--maxmemory-policy"
+      - "noeviction"
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - ticketdrop_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+  app:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ticket-drop-saga-engine:local
+    container_name: ticketdrop-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8081
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ticketdrop}
+      DB_USER: ${POSTGRES_USER:-ticketdrop}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-ticketdrop_dev_password}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    ports:
+      - "${SERVER_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  ticketdrop_pgdata:
+    name: ticketdrop_pgdata
+  ticketdrop_redisdata:
+    name: ticketdrop_redisdata
