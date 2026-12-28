@@ -170,7 +170,10 @@ public class HoldService {
                         "Hold not found for token " + holdToken
                 ));
 
-        List<SeatSummary> seats = row.status() == HoldStatus.HELD
+        boolean hasAttachedSeats = row.status() == HoldStatus.HELD
+                || row.status() == HoldStatus.PAYMENT_PENDING
+                || row.status() == HoldStatus.CONFIRMED;
+        List<SeatSummary> seats = hasAttachedSeats
                 ? holdRepository.findSeatsByReservation(tenantId, row.id()).stream()
                         .map(SeatRow::toSummary)
                         .toList()

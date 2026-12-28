@@ -146,6 +146,12 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <ticketdrop.sweeper.enabled>false</ticketdrop.sweeper.enabled>
+                        <ticketdrop.saga.recovery-enabled>false</ticketdrop.saga.recovery-enabled>
+                    </systemPropertyVariables>
+                </configuration>
                 <executions>
                     <execution>
                         <goals>

@@ -58,6 +58,13 @@ ticketdrop:
     batch-size: ${SWEEPER_BATCH_SIZE:50}
     lease-ttl-ms: ${SWEEPER_LEASE_TTL_MS:10000}
     lease-key: ${SWEEPER_LEASE_KEY:ticketdrop:sweeper:lease}
+  saga:
+    default-payment-timeout-seconds: ${SAGA_DEFAULT_PAYMENT_TIMEOUT_SECONDS:120}
+    recovery-enabled: ${SAGA_RECOVERY_ENABLED:true}
+    recovery-fixed-delay-ms: ${SAGA_RECOVERY_FIXED_DELAY_MS:2000}
+    recovery-batch-size: ${SAGA_RECOVERY_BATCH_SIZE:50}
+    recovery-lease-ttl-ms: ${SAGA_RECOVERY_LEASE_TTL_MS:10000}
+    recovery-lease-key: ${SAGA_RECOVERY_LEASE_KEY:ticketdrop:saga-recovery:lease}
 
 logging:
   level:

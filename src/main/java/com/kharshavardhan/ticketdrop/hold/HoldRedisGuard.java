@@ -187,6 +187,17 @@ public class HoldRedisGuard {
         }
     }
 
+    public void evictHoldCacheOnly(UUID tenantId, UUID holdToken) {
+        if (!holdProperties.redisFastPathEnabled()) {
+            return;
+        }
+        try {
+            redisTemplate.delete(holdCacheKey(tenantId, holdToken));
+        } catch (Exception ex) {
+            LOGGER.warn("Failed to evict Redis hold cache for hold {}: {}", holdToken, ex.getMessage());
+        }
+    }
+
     public void evictHoldAndSeats(UUID tenantId, UUID holdToken, Collection<UUID> seatIds) {
         if (!holdProperties.redisFastPathEnabled()) {
             return;

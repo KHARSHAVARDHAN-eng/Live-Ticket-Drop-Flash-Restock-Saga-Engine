@@ -389,6 +389,126 @@ public class HoldRepository {
         );
     }
 
+    public Optional<ReservationRow> findReservationById(UUID tenantId, UUID reservationId) {
+        List<ReservationRow> rows = jdbcTemplate.query(
+                "SELECT id, tenant_id, drop_id, tier_id, customer_id, quantity, "
+                        + "unit_price_cents, total_price_cents, currency, status, hold_token, "
+                        + "hold_expires_at, released_at, release_reason, created_at, updated_at "
+                        + "FROM reservations WHERE tenant_id = ? AND id = ?",
+                (rs, rowNum) -> mapReservation(rs),
+                tenantId,
+                reservationId
+        );
+        return rows.stream().findFirst();
+    }
+
+    public Optional<ReservationRow> lockReservationByIdForUpdate(UUID tenantId, UUID reservationId) {
+        List<ReservationRow> rows = jdbcTemplate.query(
+                "SELECT id, tenant_id, drop_id, tier_id, customer_id, quantity, "
+                        + "unit_price_cents, total_price_cents, currency, status, hold_token, "
+                        + "hold_expires_at, released_at, release_reason, created_at, updated_at "
+                        + "FROM reservations WHERE tenant_id = ? AND id = ? "
+                        + "FOR UPDATE",
+                (rs, rowNum) -> mapReservation(rs),
+                tenantId,
+                reservationId
+        );
+        return rows.stream().findFirst();
+    }
+
+    public ReservationRow markReservationPaymentPending(
+            UUID tenantId,
+            UUID reservationId,
+            int paymentTimeoutSeconds
+    ) {
+        return jdbcTemplate.queryForObject(
+                "UPDATE reservations "
+                        + "SET status = 'PAYMENT_PENDING', "
+                        + "hold_expires_at = GREATEST(hold_expires_at, NOW() + make_interval(secs => ?)), "
+                        + "version = version + 1 "
+                        + "WHERE id = ? AND tenant_id = ? AND status = 'HELD' "
+                        + "RETURNING id, tenant_id, drop_id, tier_id, customer_id, quantity, "
+                        + "unit_price_cents, total_price_cents, currency, status, hold_token, "
+                        + "hold_expires_at, released_at, release_reason, created_at, updated_at",
+                (rs, rowNum) -> mapReservation(rs),
+                paymentTimeoutSeconds,
+                reservationId,
+                tenantId
+        );
+    }
+
+    public int extendSeatHoldExpiry(UUID tenantId, UUID reservationId, Instant holdExpiresAt) {
+        return jdbcTemplate.update(
+                "UPDATE seat_inventory "
+                        + "SET hold_expires_at = ?, version = version + 1 "
+                        + "WHERE tenant_id = ? AND current_reservation_id = ? AND status = 'HELD'",
+                OffsetDateTime.ofInstant(holdExpiresAt, java.time.ZoneOffset.UTC),
+                tenantId,
+                reservationId
+        );
+    }
+
+    public int markSeatsSold(UUID tenantId, UUID reservationId) {
+        return jdbcTemplate.update(
+                "UPDATE seat_inventory "
+                        + "SET status = 'SOLD', hold_expires_at = NULL, version = version + 1 "
+                        + "WHERE tenant_id = ? AND current_reservation_id = ? AND status = 'HELD'",
+                tenantId,
+                reservationId
+        );
+    }
+
+    public TierStockUpdate convertTierHeldToSold(UUID tenantId, UUID tierId, int quantity) {
+        return jdbcTemplate.queryForObject(
+                "UPDATE ticket_tiers "
+                        + "SET held_quantity = held_quantity - ?, "
+                        + "sold_quantity = sold_quantity + ?, "
+                        + "version = version + 1 "
+                        + "WHERE id = ? AND tenant_id = ? "
+                        + "RETURNING available_quantity, version",
+                (rs, rowNum) -> new TierStockUpdate(rs.getInt("available_quantity"), rs.getLong("version")),
+                quantity,
+                quantity,
+                tierId,
+                tenantId
+        );
+    }
+
+    public ReservationRow markReservationConfirmed(UUID tenantId, UUID reservationId) {
+        return jdbcTemplate.queryForObject(
+                "UPDATE reservations "
+                        + "SET status = 'CONFIRMED', confirmed_at = NOW(), version = version + 1 "
+                        + "WHERE id = ? AND tenant_id = ? AND status IN ('HELD', 'PAYMENT_PENDING') "
+                        + "RETURNING id, tenant_id, drop_id, tier_id, customer_id, quantity, "
+                        + "unit_price_cents, total_price_cents, currency, status, hold_token, "
+                        + "hold_expires_at, released_at, release_reason, created_at, updated_at",
+                (rs, rowNum) -> mapReservation(rs),
+                reservationId,
+                tenantId
+        );
+    }
+
+    public ReservationRow markReservationCompensated(
+            UUID tenantId,
+            UUID reservationId,
+            HoldStatus targetStatus,
+            String releaseReason
+    ) {
+        return jdbcTemplate.queryForObject(
+                "UPDATE reservations "
+                        + "SET status = ?, released_at = NOW(), release_reason = ?, version = version + 1 "
+                        + "WHERE id = ? AND tenant_id = ? AND status IN ('HELD', 'PAYMENT_PENDING') "
+                        + "RETURNING id, tenant_id, drop_id, tier_id, customer_id, quantity, "
+                        + "unit_price_cents, total_price_cents, currency, status, hold_token, "
+                        + "hold_expires_at, released_at, release_reason, created_at, updated_at",
+                (rs, rowNum) -> mapReservation(rs),
+                targetStatus.name(),
+                releaseReason,
+                reservationId,
+                tenantId
+        );
+    }
+
     public Instant dbNow() {
         OffsetDateTime now = jdbcTemplate.queryForObject("SELECT NOW()", OffsetDateTime.class);
         return now == null ? Instant.now() : now.toInstant();
